@@ -42,7 +42,20 @@ header.top{width:min(1180px,calc(100% - 24px));margin:12px auto 0;border:1px sol
 .theme-toggle-knob{position:absolute;top:2px;left:2px;display:grid;width:15px;height:15px;place-items:center;border-radius:50%;color:var(--on-clay);background:var(--rust);font-size:10px;line-height:1;transition:transform .22s,background-color .22s}
 :root[data-theme="dark"] .theme-toggle-knob{transform:translateX(14px);background:var(--clay)}
 nav.tabs{position:sticky;top:8px;z-index:10;width:min(1180px,calc(100% - 24px));margin:10px auto 0;border:1px solid color-mix(in srgb,var(--line) 82%,transparent);border-radius:999px;background:var(--surface-glass);backdrop-filter:blur(18px);box-shadow:0 8px 24px color-mix(in srgb,var(--shadow-c) 30%,transparent)}
-.tabs-in{padding:0 14px;display:flex;gap:4px;overflow-x:auto;scrollbar-width:none}
+.tabs-in{padding:0 14px;display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;flex:1 1 auto;min-width:0}
+nav.tabs{display:flex;align-items:center}
+.tmr{flex:none;display:flex;align-items:center;gap:4px;margin:0 8px 0 4px;padding:3px 4px 3px 12px;border-radius:999px;background:var(--rust);color:var(--on-clay);font-weight:800}
+.tmr .tmr-t{font-family:var(--display);font-size:1.25rem;letter-spacing:.03em;font-variant-numeric:tabular-nums;min-width:3.2em;text-align:center;cursor:pointer;border:0;background:none;color:inherit;font-weight:800;padding:0}
+.tmr .tmr-b{border:0;background:color-mix(in srgb,var(--on-clay) 20%,transparent);color:inherit;width:28px;height:28px;border-radius:50%;cursor:pointer;font-size:.8rem;line-height:1;display:grid;place-items:center}
+.tmr .tmr-b:hover{background:color-mix(in srgb,var(--on-clay) 35%,transparent)}
+.tmr.paused{background:var(--surface-muted);color:var(--ink)}
+.tmr.paused .tmr-b{background:color-mix(in srgb,var(--ink) 12%,transparent)}
+.tmr.over{background:#c62828;color:#fff;animation:tmrblink 1s steps(2,start) infinite}
+@keyframes tmrblink{50%{background:#7f1010}}
+.tmr-card .row{align-items:flex-end}
+.tmr-card input[type=number]{width:110px}
+.tmr-big{font-family:var(--display);font-size:2.2rem;font-weight:800;font-variant-numeric:tabular-nums;line-height:1}
+.tmr-big.over{color:#c62828}
 .tab{border:0;background:none;padding:14px 12px 11px;white-space:nowrap;cursor:pointer;color:var(--ink-soft);border-bottom:3px solid transparent;font-size:.79rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase}
 .tab:hover{color:var(--ink)}
 .tab.on{color:var(--ink);border-bottom-color:var(--clay)}
@@ -196,7 +209,7 @@ tr.pick{cursor:pointer}tr.pick:hover td{background:var(--sunk)}
   <button class="tab" data-act="tab" data-tab="baum">Turnierbaum</button>
   <button class="tab" data-act="tab" data-tab="daten">Druck &amp; Daten</button>
   <button class="tab" data-act="tab" data-tab="regeln">Regeln</button>
-</div></nav>
+</div><div class="tmr" id="tmr" hidden><button class="tmr-t" id="tmr-t" data-act="tab" data-tab="spiele" title="Rundenzeit – zu den Spielen">0:00</button><button class="tmr-b" id="tmr-pp" data-act="tmr-pp" title="Pause">❚❚</button><button class="tmr-b" data-act="tmr-reset" title="Timer beenden">✕</button></div></nav>
 <main id="main"></main>
 <div id="modal" hidden><div class="card"><p id="modal-text"></p><div class="row" style="justify-content:flex-end"><button class="btn" data-act="modal-no">Abbrechen</button><button class="btn primary" id="modal-yes" data-act="modal-yes">Ja</button></div></div></div>
 <div id="toast" hidden role="status"></div>
@@ -1014,12 +1027,55 @@ function autoPhase(T) {
 function ensureSel(T) { if (UI.phase === 'all' && T.phases.length > 1) return; if (!T.phases.some(p => p.id === UI.phase)) selDefault(T); }
 
 /* ---------- Ansichten ---------- */
+// ---------- Rundentimer ----------
+// Ein Timer für das ganze Gerät (DB.timer): Minuten, Endzeit (läuft) oder Restzeit (pausiert). Er überlebt das Neuladen, weil er mit den Turnieren gespeichert wird.
+function tmr() { if (!DB.timer) DB.timer = { min: 60, end: null, left: null }; return DB.timer; }
+function tmrLeft() { const t = tmr(); return t.end ? t.end - Date.now() : t.left != null ? t.left : null; }
+function tmrFmt(ms) { const s = Math.max(0, Math.ceil(ms / 1000)), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = s % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); }
+function tmrState() { const t = tmr(), l = tmrLeft(); return l == null ? 'idle' : l <= 0 ? 'over' : t.end ? 'run' : 'pause'; }
+function tmrStart(min) {
+  const m = Math.round(+min);
+  if (!(m >= 1 && m <= 600)) { toast('Bitte eine Zeit zwischen 1 und 600 Minuten eingeben.'); return; }
+  const t = tmr(); t.min = m; t.end = Date.now() + m * 60000; t.left = null; t.rang = false; save(); tmrBeep(true); render(); tmrTick(); toast(`Timer läuft: ${m} Minuten.`);
+}
+let tmrAudio = null;
+function tmrBeep(silent) {
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+    if (!tmrAudio) tmrAudio = new AC(); if (tmrAudio.state === 'suspended') tmrAudio.resume();
+    if (silent) return; // nur entsperren (Browser erlauben Ton erst nach einem Klick)
+    [0, .45, .9, 1.6, 2.05, 2.5].forEach(d => { const o = tmrAudio.createOscillator(), g = tmrAudio.createGain(), t0 = tmrAudio.currentTime + d; o.type = 'square'; o.frequency.value = 880; g.gain.setValueAtTime(.0001, t0); g.gain.exponentialRampToValueAtTime(.25, t0 + .02); g.gain.exponentialRampToValueAtTime(.0001, t0 + .35); o.connect(g); g.connect(tmrAudio.destination); o.start(t0); o.stop(t0 + .4); });
+  } catch (e) { /* ohne Ton */ }
+}
+function tmrTick() {
+  const st = tmrState(), l = tmrLeft(), pill = $('#tmr'); if (!pill) return;
+  pill.hidden = st === 'idle';
+  pill.classList.toggle('paused', st === 'pause'); pill.classList.toggle('over', st === 'over');
+  const txt = st === 'over' ? 'Zeit!' : st === 'idle' ? '' : tmrFmt(l);
+  $('#tmr-t').textContent = txt;
+  const pp = $('#tmr-pp'); pp.hidden = st === 'over'; pp.textContent = st === 'pause' ? '▶' : '❚❚'; pp.title = st === 'pause' ? 'Fortsetzen' : 'Pause';
+  document.querySelectorAll('.tmr-big').forEach(b => { b.textContent = st === 'idle' ? tmrFmt(tmr().min * 60000) : st === 'over' ? 'Zeit abgelaufen' : tmrFmt(l); b.classList.toggle('over', st === 'over'); });
+  if (st === 'over' && !tmr().rang) { tmr().rang = true; save(); tmrBeep(); toast('Die Zeit ist abgelaufen!'); }
+}
+// Bedienfeld für die Seiten „Turnier“ und „Spiele“
+function tmrPanel(compact) {
+  const t = tmr(), st = tmrState();
+  const btns = st === 'idle' || st === 'over'
+    ? `<button class="btn primary${compact ? ' sm' : ''}" data-act="tmr-start">Timer starten</button>${st === 'over' ? `<button class="btn${compact ? ' sm' : ''}" data-act="tmr-reset">Timer beenden</button>` : ''}`
+    : `<button class="btn${compact ? ' sm' : ''}" data-act="tmr-pp">${st === 'pause' ? 'Fortsetzen' : 'Pause'}</button><button class="btn${compact ? ' sm' : ''}" data-act="tmr-start" title="Mit der eingetragenen Zeit neu beginnen">Neu starten</button><button class="btn danger${compact ? ' sm' : ''}" data-act="tmr-reset">Timer beenden</button>`;
+  const inp = `<label class="f" style="margin:0">Minuten<input type="number" id="tmr-min" min="1" max="600" step="1" value="${esc(t.min)}"></label>`;
+  if (compact) return `<div class="card tmr-card" style="padding:12px 16px"><div class="row" style="align-items:center"><strong style="margin-right:4px">Rundentimer</strong><span class="tmr-big" style="font-size:1.6rem;margin-right:8px"></span>${inp}${btns}</div></div>`;
+  return `<section class="card tmr-card"><h2>Rundentimer</h2><p class="muted">Zeit in Minuten eintragen und starten. Der Timer läuft oben in der Leiste neben den Reitern weiter, auch beim Seitenwechsel und nach dem Neuladen. Bei 0 blinkt er rot und es ertönt ein Signal.</p><div class="row"><span class="tmr-big" style="margin-right:12px"></span>${inp}${btns}</div></section>`;
+}
+setInterval(tmrTick, 500);
+
 function render() {
   const T = cur();
   document.title = T.name + ' – Pétanque-Turnierleitung';
   $('#tsel').innerHTML = DB.tournaments.map(t => `<option value="${t.id}" ${t.id === T.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('');
   document.querySelectorAll('.tab').forEach(b => { b.classList.toggle('on', b.dataset.tab === UI.tab); if (b.dataset.tab === 'teilnehmer') b.textContent = (isMelee(T) ? 'Spieler' : 'Teams') + ` (${T.entries.length})`; });
   $('#main').innerHTML = ({ turnier: vTurnier, teilnehmer: vTeilnehmer, spiele: vSpiele, tabelle: vTabelle, baum: vBaum, daten: vDaten, regeln: vRegeln })[UI.tab](T);
+  tmrTick();
 }
 
 function vTurnier(T) {
@@ -1063,6 +1119,7 @@ function vTurnier(T) {
     ${num('Anzahl Bahnen', 'courts', 1, 200, false)}
   </div>
     ${T.entries.length && !T.started && !isMelee(T) ? `<p class="note" style="margin-bottom:0">Die Formation bleibt ${esc(FORM[T.formation])}, solange ${who(T, true)} gemeldet sind. Zum Ändern zuerst die Meldeliste leeren.</p>` : ''}</section>
+  ${tmrPanel(false)}
   <section class="card"><h2>Turniersystem</h2>
     <div class="sys">${Object.keys(SYSTEMS).map(k => { const off = k === 'melee' && hasTeams; return `<label class="${T.system === k ? 'on' : ''} ${off ? 'off' : ''}" ${off ? 'title="Nicht wählbar, solange 2er- oder 3er-Teams gemeldet sind"' : ''}><input type="radio" name="sys" data-sys="${k}" ${T.system === k ? 'checked' : ''} ${dis || (off ? 'disabled' : '')}>${k === 'maas' ? 'Maastr.-System ≤ 64 Teams' : k === 'ko' ? 'ACBD-K.O. ≥ 64 Teams' : SYSTEMS[k].name}</label>`; }).join('')}</div>
     <div class="note">${esc(S.desc)}</div>${hint ? `<div class="note calc">${esc(hint.trim())}</div>` : ''}
@@ -1160,7 +1217,7 @@ function vSpiele(T) {
   const rpt = !all && ph.type === 'swiss' && (ph.repeats || [ph.repeat]).includes(UI.round) && UI.round !== 'all' ? '<p class="note">In dieser Runde ließ sich eine Wiederholung nicht vermeiden: Ein Topf ließ sich nicht ohne bereits gespielte Begegnung paaren.</p>' : '';
   const lockNote = !all && ph.stage < maxStage(T) ? '<p class="note">Diese Phase ist abgeschlossen. Ergebnisse lassen sich nur ändern, wenn die letzte Auslosung zurückgenommen wird.</p>' : '';
   const q22 = phs.some(p => p.type === 'poule' || p.type === 'qcad') && !lockNote ? '<p class="note">Poule und Cadrage beginnen mit dem Punktestand 2:2. Eingetragen wird das Endergebnis.</p>' : '';
-  return bar + pp + rp + rpt + lockNote + q22 + pbtn + body;
+  return bar + tmrPanel(true) + pp + rp + rpt + lockNote + q22 + pbtn + body;
 }
 
 function stTable(T, ph, only, asg) {
@@ -1830,6 +1887,9 @@ function moveEntry(id, d) {
 }
 function afterDraw(T) { selDefault(T); save(); render(); }
 const ACT = {
+  'tmr-start': () => { const i = $('#tmr-min'); tmrStart(i ? i.value : tmr().min); },
+  'tmr-pp': () => { const t = tmr(), st = tmrState(); if (st === 'run') { t.left = t.end - Date.now(); t.end = null; } else if (st === 'pause') { t.end = Date.now() + t.left; t.left = null; tmrBeep(true); } else return; save(); render(); },
+  'tmr-reset': () => { const t = tmr(); t.end = null; t.left = null; t.rang = false; save(); render(); },
   tab: el => { UI.tab = el.dataset.tab; UI.editId = null; render(); window.scrollTo(0, 0); },
   start: () => { const T = cur(); if (guard(() => start(T))) { UI.undo = []; UI.tab = 'spiele'; afterDraw(T); toast('Paarungen stehen – viel Erfolg!'); } },
   reset: () => ask('Auslosung und alle Ergebnisse dieses Turniers verwerfen? Die Meldeliste bleibt erhalten.', () => { const T = cur(); T.phases = []; T.matches = []; T.mno = 0; T.started = false; delete T.test; T.entries.forEach(e => { e.active = true; }); UI.undo = []; afterDraw(T); }, 'Verwerfen'),
@@ -1928,6 +1988,7 @@ function saveScore(row, focusNext) {
 document.addEventListener('click', e => { const el = e.target.closest('[data-act]'); if (!el || el.disabled) return; const f = ACT[el.dataset.act]; if (f) f(el); });
 document.addEventListener('change', e => {
   const el = e.target, T = cur();
+  if (el.id === 'tmr-min') { const m = Math.round(+el.value); if (m >= 1 && m <= 600) { tmr().min = m; save(); tmrTick(); } return; }
   if (el.id === 'tsel') { DB.current = el.value; UI.undo = []; UI.editId = null; selDefault(cur()); save(); render(); return; }
   if (el.classList.contains('paid-cb')) { const x = entry(T, el.dataset.id); if (x) { if (el.checked) x.paid = true; else delete x.paid; save(); const c = $('#paid-count'); if (c) c.textContent = paidText(T); } return; }
   if (el.classList.contains('sc')) { const row = el.closest('.match'); saveScore(row, el === row.querySelectorAll('input.sc')[1]); return; }
@@ -1982,6 +2043,7 @@ document.addEventListener('keydown', e => {
     if (e.key === 'Escape') { suggHide(); return; }
   }
   if (e.key === 'Enter' && e.target.classList && e.target.classList.contains('sc')) { e.preventDefault(); const row = e.target.closest('.match'), ins = row.querySelectorAll('input.sc'); if (e.target === ins[0]) ins[1].focus(); else saveScore(row, true); return; }
+  if (e.key === 'Enter' && e.target.id === 'tmr-min') { e.preventDefault(); ACT['tmr-start'](); return; }
   if (e.key === 'Enter' && e.target.classList && e.target.classList.contains('e-inp')) { ACT['entry-save'](); return; }
 });
 applyTheme(document.documentElement.getAttribute('data-theme') || 'light');
