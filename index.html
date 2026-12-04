@@ -1312,49 +1312,86 @@ function vDaten(T) {
 }
 
 /* ---------- Drucken ---------- */
-function printHead(T, title) { return `<h1>${esc(T.name)}</h1><div class="sub">${esc([T.date ? T.date.split('-').reverse().join('.') : '', T.place, SYSTEMS[T.system].name, FORM[T.formation] || ''].filter(Boolean).join(' · '))} – ${esc(title)}</div>`; }
+const tInfo = T => [T.name, deDate(T.date), T.place, SYSTEMS[T.system].name, FORM[T.formation] || ''].filter(Boolean).join(' · ');
+const deDate = d => (d ? String(d).split('-').reverse().join('.') : '');
+// Überschrift jeder Ausgabe: groß, was es ist (z. B. „Paarungen Runde 1“), darunter Turnier, Datum, Ort, System
+function printHead(T, title) { return `<h1>${esc(title)}</h1><div class="sub">${esc(tInfo(T))}</div>`; }
+// Eindeutige Bezeichnung einer Ausgabe für Überschrift und Dateiname
+const GENERIC_PH = ['Schweizer System', 'Supermêlée', 'Poules', 'K.O.-Runden', 'Cadrage', 'Runde 1 und 2'];
+const rLabel = (T, ph, r) => roundTitle(T, ph, r).replace(/^(\d+)\. Runde$/, 'Runde $1');
+const phRound = (T, ph, r) => (r === 'all' ? ph.title + ' – alle Runden' : (GENERIC_PH.includes(ph.title) ? '' : ph.title + ' – ') + rLabel(T, ph, r));
+function docTitle(T, doc) {
+  if (doc === 'tabelle' && UI.tphase === 'final') doc = 'endstand';
+  if (doc === 'meldeliste') return 'Meldeliste';
+  if (doc === 'paarungen') return 'Paarungen ' + selMatches(T).title;
+  if (doc === 'tabelle') {
+    ensureSel(T); const ph = T.phases.find(p => p.id === UI.tphase) || T.phases.find(p => p.id === UI.phase) || T.phases[0];
+    if (!ph) return 'Tabelle';
+    if (ph.type === 'ko') return 'Platzierungen ' + ph.title;
+    if (ph.type === 'swiss' || ph.type === 'melee') return ('Tabelle ' + (GENERIC_PH.includes(ph.title) ? '' : ph.title + ' ') + (ph.round ? 'nach Runde ' + ph.round : '')).trim();
+    return 'Tabelle ' + ph.title;
+  }
+  if (doc === 'endstand') return (T.system === 'quali' ? 'Ergebnisliste' : 'Endstand') + (status(T).state === 'done' ? '' : ' (vorläufig)');
+  if (doc === 'baum') { const ph = bracketPhase(T); return 'Turnierbaum' + (ph ? ' ' + ph.title : ''); }
+  if (doc === 'vorrunde') {
+    const ph = bracketPhase(T), pre = ph && T.phases.find(p => p.stage === 1 && p.type === 'swiss');
+    if (!pre || !ph.ids || !ph.ids.length) return 'Vorrunden-Tabelle';
+    const only = new Set(ph.ids), pl = standings(T, pre).filter(r => only.has(r.id)).map(r => r.place);
+    return `Vorrunden-Tabelle ${ph.title} – Plätze ${Math.min(...pl)} bis ${Math.max(...pl)}`;
+  }
+  if (doc === 'turnierplan') return 'Turnierplan Poules';
+  if (doc === 'laufzettel') return 'Poule-Laufzettel';
+  return doc;
+}
+// Dateiname: „Paarungen Runde 1 - Herbstturnier - 04.12.2026.jpg“. Umlaute und Akzente werden umschrieben (ä → ae, ê → e),
+// weil manche Browser Dateinamen mit Sonderzeichen sonst nur „download“ nennen; Zeichen, die Windows nicht erlaubt, werden ersetzt
+const UML = { ä: 'ae', ö: 'oe', ü: 'ue', Ä: 'Ae', Ö: 'Oe', Ü: 'Ue', ß: 'ss', '–': '-', '—': '-', '·': '-' };
+const safeName = t => String(t).replace(/[äöüÄÖÜß–—·]/g, c => UML[c]).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\x20-\x7e]+/g, '').replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').trim().replace(/[. ]+$/, '');
+const docFile = (T, title, ext) => safeName([title.replace(/ – /g, ' '), T.name || 'Turnier', deDate(T.date)].filter(Boolean).join(' - ')).slice(0, 150) + ext;
 function selMatches(T) {
   ensureSel(T); const phOf = m => T.phases.find(p => p.id === m.ph);
   if (UI.phase === 'all') {
     const gs = allGroups(T).filter(g => UI.round === 'all' || g.key === UI.round);
     const ms = gs.flatMap(g => phaseMatches(T, g.p).filter(m => m.round === g.r && m.auto !== BYE));
-    return { ph: T.phases[0], phOf, ms, title: 'Alle Turniere' + (UI.round === 'all' || !gs.length ? '' : ' – ' + gs[0].label) };
+    return { ph: T.phases[0], phOf, ms, title: 'alle Turniere – ' + (UI.round === 'all' || !gs.length ? 'alle Runden' : gs[0].label.replace(/^(\d+)\. Runde$/, 'Runde $1')) };
   }
   const ph = T.phases.find(p => p.id === UI.phase), ms = phaseMatches(T, ph).filter(m => m.auto !== BYE && (UI.round === 'all' || m.round === UI.round));
-  return { ph, phOf, ms, title: ph.title + (UI.round === 'all' ? '' : ' – ' + roundTitle(T, ph, UI.round)) };
+  return { ph, phOf, ms, title: phRound(T, ph, UI.round) };
 }
 function printDoc(T, doc) {
+  const old = document.title, go = () => { const back = () => { document.title = old; removeEventListener('afterprint', back); };
+    document.title = docFile(T, docTitle(T, doc), ''); addEventListener('afterprint', back); window.print(); setTimeout(back, 60000); };
   if (doc === 'baum') {
     const cv = bracketCanvas(T, bracketPhase(T));
     $('#print').innerHTML = `<img class="baum" style="max-height:182mm" alt="Turnierbaum">`; // A4 quer wie alle Ausdrucke
-    const img = $('#print img'); img.onload = () => setTimeout(() => window.print(), 50); img.src = cv.toDataURL('image/png'); return;
+    const img = $('#print img'); img.onload = () => setTimeout(go, 50); img.src = cv.toDataURL('image/png'); return;
   }
-  $('#print').innerHTML = docHtml(T, doc); setTimeout(() => window.print(), 50);
+  $('#print').innerHTML = docHtml(T, doc); setTimeout(go, 50);
 }
 function docHtml(T, doc) {
   let h = '';
   if (doc === 'tabelle' && UI.tphase === 'final') doc = 'endstand';
   if (doc === 'meldeliste') {
     const mel = isMelee(T);
-    h = printHead(T, 'Meldeliste') + `<table><thead><tr><th>Nr.</th><th>${mel ? 'Name' : 'Team'}</th><th>Verein</th></tr></thead><tbody>${T.entries.slice().sort((a, b) => a.nr - b.nr).map(e => `<tr><td>${e.nr}</td><td>${esc(e.name)}</td><td>${esc(e.club)}</td></tr>`).join('')}</tbody></table>`;
+    h = printHead(T, docTitle(T, 'meldeliste')) + `<table><thead><tr><th>Nr.</th><th>${mel ? 'Name' : 'Team'}</th><th>Verein</th></tr></thead><tbody>${T.entries.slice().sort((a, b) => a.nr - b.nr).map(e => `<tr><td>${e.nr}</td><td>${esc(e.name)}</td><td>${esc(e.club)}</td></tr>`).join('')}</tbody></table>`;
   } else if (doc === 'paarungen') {
-    const { phOf, ms, title } = selMatches(T), multi = new Set(ms.map(m => m.ph + ':' + m.round)).size > 1;
+    const { phOf, ms } = selMatches(T), multi = new Set(ms.map(m => m.ph + ':' + m.round)).size > 1;
     const tag = m => [multi ? (UI.phase === 'all' ? phOf(m).title + ' · ' : '') + roundTitle(T, phOf(m), m.round) : '', matchTag(T, phOf(m), m)].filter(Boolean).join(' · ');
     const showTag = ms.some(m => tag(m));
-    h = printHead(T, 'Paarungen ' + title) + `<table><thead><tr><th>Bahn</th><th>Spiel</th>${showTag ? `<th>${multi ? 'Runde' : 'Hinweis'}</th>` : ''}<th>${who(T)}</th><th>Ergebnis</th><th>${who(T)}</th></tr></thead><tbody>${ms.map(m => `<tr><td>${m.court || (m.auto || m.bye ? 'Freilos' : '')}</td><td>${m.no}</td>${showTag ? `<td>${esc(tag(m))}</td>` : ''}<td>${esc(m.auto ? ename(T, m.auto) : sideText(T, m, 'a'))}</td><td>${played(m) ? m.sa + ' : ' + m.sb : m.auto ? 'weiter' : '&nbsp;&nbsp;&nbsp;:'}</td><td>${esc(m.auto || m.bye ? '–' : sideText(T, m, 'b'))}</td></tr>`).join('')}</tbody></table>`;
+    h = printHead(T, docTitle(T, 'paarungen')) + `<table><thead><tr><th>Bahn</th><th>Spiel</th>${showTag ? `<th>${multi ? 'Runde' : 'Hinweis'}</th>` : ''}<th>${who(T)}</th><th>Ergebnis</th><th>${who(T)}</th></tr></thead><tbody>${ms.map(m => `<tr><td>${m.court || (m.auto || m.bye ? 'Freilos' : '')}</td><td>${m.no}</td>${showTag ? `<td>${esc(tag(m))}</td>` : ''}<td>${esc(m.auto ? ename(T, m.auto) : sideText(T, m, 'a'))}</td><td>${played(m) ? m.sa + ' : ' + m.sb : m.auto ? 'weiter' : '&nbsp;&nbsp;&nbsp;:'}</td><td>${esc(m.auto || m.bye ? '–' : sideText(T, m, 'b'))}</td></tr>`).join('')}</tbody></table>`;
   } else if (doc === 'tabelle') {
     ensureSel(T); const ph = T.phases.find(p => p.id === UI.tphase) || T.phases.find(p => p.id === UI.phase) || T.phases[0];
-    h = printHead(T, 'Tabelle') + phaseTable(T, ph);
+    h = printHead(T, docTitle(T, 'tabelle')) + phaseTable(T, ph);
   } else if (doc === 'turnierplan') {
-    h = printHead(T, 'Turnierplan') + qPlanTable(T, qPhase(T));
+    h = printHead(T, docTitle(T, 'turnierplan')) + qPlanTable(T, qPhase(T));
   } else if (doc === 'laufzettel') {
     h = qPoule(T);
   } else if (doc === 'vorrunde') {
     const ph = bracketPhase(T), pre = ph && T.phases.find(p => p.stage === 1 && p.type === 'swiss');
     if (pre && ph.ids && ph.ids.length) { const only = new Set(ph.ids), pl = standings(T, pre).filter(r => only.has(r.id)).map(r => r.place);
-      h = printHead(T, `Vorrunden-Tabelle ${ph.title} – Plätze ${Math.min(...pl)} bis ${Math.max(...pl)}`) + stTable(T, pre, only); }
+      h = printHead(T, docTitle(T, 'vorrunde')) + stTable(T, pre, only); }
   } else if (doc === 'endstand') {
-    h = printHead(T, T.system === 'quali' ? 'Ergebnisliste' : 'Endstand') + finalSections(T).map(s => `<h2>${esc(s.title)}</h2>${rankList(T, s.rows)}`).join('');
+    h = printHead(T, docTitle(T, 'endstand')) + finalSections(T).map(s => `<h2>${esc(s.title)}</h2>${rankList(T, s.rows)}`).join('');
   }
   return h;
 }
@@ -1483,7 +1520,7 @@ function pdfFromCanvas(cv, breaks, name, sc) {
 function savePdf(T, doc) {
   const html = docHtml(T, doc);
   if (!htmlBlocks(html).some(b => b.kind === 'table' && b.rows.length > 1)) return toast('Für diese Auswahl gibt es noch nichts anzuzeigen.');
-  const { cv, breaks, sc } = canvasFromHtml(html); pdfFromCanvas(cv, breaks, fname(T, docName(T, doc) + '.pdf'), sc);
+  const { cv, breaks, sc } = canvasFromHtml(html); pdfFromCanvas(cv, breaks, docFile(T, docTitle(T, doc), '.pdf'), sc);
 }
 // Turnierbaum als Bild: eine Spalte je Runde, jedes Spiel als Kasten, Linien zum Folgespiel
 function bracketCanvas(T, ph) {
@@ -1501,8 +1538,8 @@ function bracketCanvas(T, ph) {
   const fit = (t, f, max) => { if (mw(t, f) <= max) return t; while (t.length > 1 && mw(t + '…', f) > max) t = t.slice(0, -1); return t + '…'; };
   const text = (t, f, col, x, y, align) => { cx.font = f; cx.fillStyle = col; cx.textAlign = align || 'left'; cx.textBaseline = 'middle'; cx.fillText(t, x, y); };
   const rrect = (x, y, w, h, rad) => { cx.beginPath(); cx.moveTo(x + rad, y); cx.arcTo(x + w, y, x + w, y + h, rad); cx.arcTo(x + w, y + h, x, y + h, rad); cx.arcTo(x, y + h, x, y, rad); cx.arcTo(x, y, x + w, y, rad); cx.closePath(); };
-  text(T.name, font(26, 700), '#1d1b18', PAD, PAD + 16);
-  text([T.date ? T.date.split('-').reverse().join('.') : '', T.place, SYSTEMS[T.system].name, FORM[T.formation] || ''].filter(Boolean).join(' · ') + ' – Turnierbaum' + (ph ? ' ' + ph.title : ''), font(14), '#555', PAD, PAD + 50);
+  text('Turnierbaum' + (ph ? ' ' + ph.title : ''), font(26, 700), '#1d1b18', PAD, PAD + 16);
+  text(fit(tInfo(T), font(14), W - 2 * PAD), font(14), '#555', PAD, PAD + 50);
   if (!ph) text(T.system === 'quali' ? 'Im Quali-Modus gibt es keinen Turnierbaum.' : 'Noch kein Turnierbaum vorhanden.', 'italic ' + font(15), '#999', PAD, TOP);
   rounds.forEach((_, r) => text(roundTitle(T, ph, r + 1).toUpperCase(), font(12, 700), '#7a3b1e', colX(r) + CW / 2, TOP - 22, 'center'));
   cx.strokeStyle = '#c9bfb0'; cx.lineWidth = 1.5;
@@ -1533,21 +1570,19 @@ function bracketCanvas(T, ph) {
 }
 const bracketPhases = T => (T.system === 'quali' ? [] : T.phases.filter(p => p.type === 'ko'));
 const bracketPhase = T => { const br = bracketPhases(T); return br.find(p => p.id === UI.bphase) || br[0] || null; };
-const docName = (T, d) => (d === 'vorrunde' && bracketPhase(T) ? '_Vorrunden-Tabelle_' + bracketPhase(T).title.replace(/[^\wäöüÄÖÜß-]+/g, '_') : JPG_NAME[d] || '_' + d);
-const JPG_NAME = { meldeliste: '_Meldeliste', paarungen: '_Paarungen', tabelle: '_Tabelle', endstand: '_Endstand', turnierplan: '_Turnierplan', vorrunde: '_Vorrunden-Tabelle' };
 function saveJpeg(T, doc) {
   if (doc === 'baum') {
     const ph = bracketPhase(T);
-    return saveCanvas(bracketCanvas(T, ph), fname(T, '_Turnierbaum' + (ph && bracketPhases(T).length > 1 ? '_' + ph.title : '') + '.jpg'));
+    return saveCanvas(bracketCanvas(T, ph), docFile(T, docTitle(T, 'baum'), '.jpg'));
   }
   const d = doc === 'tabelle' && UI.tphase === 'final' ? 'endstand' : doc, html = docHtml(T, d);
   if (!htmlBlocks(html).some(b => b.kind === 'table' && b.rows.length > 1)) return toast('Für diese Auswahl gibt es noch nichts anzuzeigen.');
-  jpegFromHtml(html, fname(T, docName(T, d) + '.jpg'));
+  jpegFromHtml(html, docFile(T, docTitle(T, d), '.jpg'));
 }
 
 // Poule-Laufzettel: einer je Poule, wird dem Team aus Reihe 1 ausgehändigt
 function qPoule(T) {
-  const ph = qPhase(T), head = printHead(T, 'Poule-Laufzettel').replace('<h1>', '<h1 style="font-size:12pt">');
+  const ph = qPhase(T), head = printHead(T, docTitle(T, 'laufzettel')).replace('<h1>', '<h1 style="font-size:12pt">');
   return ph.pools.map(x => {
     const g = qPool(T, ph, x.no), c = i => (x.courts ? 'Bahn ' + x.courts[i] : ''), row = (i, id) => `<tr><td>Reihe ${i + 1}</td><td>${id === BYE ? '—' : esc(tname(T, id))}</td><td>${id === BYE ? '' : esc((entry(T, id) || {}).club || '')}</td><td>${id === BYE ? '' : nrOf(T, id)}</td></tr>`;
     const side = (m, s, txt) => (real(m[s]) ? esc(ename(T, m[s])) + ` <small>(${txt})</small>` : esc(txt));
@@ -1575,7 +1610,6 @@ function download(name, text, type) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name;
   document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
 }
-const fname = (T, ext) => (T.name || 'turnier').replace(/[^\wäöüÄÖÜß-]+/g, '_') + ext;
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 function endRows(T) {
   const rows = [['Gesamtplatz', 'Wertung', 'Platz', 'Nr.', isMelee(T) ? 'Name' : 'Team', 'Verein', 'Hinweis']]; let n = 0;
@@ -1838,7 +1872,7 @@ const ACT = {
   jpg: el => saveJpeg(cur(), el.dataset.doc),
   'exp-pdf-end': () => savePdf(cur(), 'endstand'),
   pdf: el => savePdf(cur(), el.dataset.doc),
-  'exp-xlsx-end': () => { const T = cur(); download(fname(T, '_Endstand.xlsx'), xlsxFile(endRows(T), T.system === 'quali' ? 'Ergebnisliste' : 'Endstand'), XLSX); },
+  'exp-xlsx-end': () => { const T = cur(); download(docFile(T, docTitle(T, 'endstand'), '.xlsx'), xlsxFile(endRows(T), T.system === 'quali' ? 'Ergebnisliste' : 'Endstand'), XLSX); },
   't-new': () => { const t = newTournament(); DB.tournaments.push(t); DB.current = t.id; UI.undo = []; UI.tab = 'turnier'; selDefault(t); save(); render(); },
   't-open': el => { DB.current = el.dataset.id; UI.undo = []; selDefault(cur()); save(); render(); },
   't-copy': el => { const s = DB.tournaments.find(t => t.id === el.dataset.id), t = newTournament(s.name + ' (Kopie)'); t.system = s.system; t.formation = s.formation; t.place = s.place; t.opts = Object.assign({}, s.opts); s.entries.forEach(e => addEntry(t, e.members && e.members.length ? { members: e.members } : e)); DB.tournaments.push(t); DB.current = t.id; UI.undo = []; UI.tab = 'turnier'; selDefault(t); save(); render(); toast('Neues Turnier mit derselben Meldeliste angelegt.'); },
@@ -1856,8 +1890,8 @@ const ACT = {
   theme: () => { const t = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark'; applyTheme(t); try { localStorage.setItem(THEME_KEY, t); } catch (e) { /* nur für diese Sitzung */ } },
   'pdb-del': el => { DB.players = pdb().filter(p => pidKey(p.first, p.last, p.club) !== el.dataset.k); save(); render(); },
   'pdb-clear': () => ask(`Alle ${pdb().length} Spieler aus der Datenbank löschen? Die Meldelisten der Turniere bleiben unverändert.`, () => { DB.players = []; save(); render(); }, 'Alle löschen'),
-  'pdb-exp': () => download('Spielerdatenbank.json', JSON.stringify({ app: 'petanque-spielerdatenbank', version: 1, players: pdb() }, null, 1), 'application/json'),
-  'pdb-xlsx': () => download('Spielerdatenbank.xlsx', xlsxFile([['Name', 'Vorname', 'Verein']].concat(pdb().slice().sort((a, b) => (a.last + a.first).localeCompare(b.last + b.first, 'de')).map(p => [p.last, p.first, p.club])), 'Spielerdatenbank'), XLSX),
+  'pdb-exp': () => download('Spielerdatenbank - Stand ' + new Date().toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' }) + '.json', JSON.stringify({ app: 'petanque-spielerdatenbank', version: 1, players: pdb() }, null, 1), 'application/json'),
+  'pdb-xlsx': () => download('Spielerdatenbank - Stand ' + new Date().toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' }) + '.xlsx', xlsxFile([['Name', 'Vorname', 'Verein']].concat(pdb().slice().sort((a, b) => (a.last + a.first).localeCompare(b.last + b.first, 'de')).map(p => [p.last, p.first, p.club])), 'Spielerdatenbank'), XLSX),
   'modal-yes': () => { $('#modal').hidden = true; const f = modalYes; modalYes = null; if (f) f(); },
   'modal-no': () => { $('#modal').hidden = true; modalYes = null; render(); },
 };
