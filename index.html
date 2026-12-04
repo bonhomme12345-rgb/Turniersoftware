@@ -118,6 +118,7 @@ th{font-size:.68rem;font-weight:800;text-transform:uppercase;letter-spacing:.1em
 td.n,th.n{text-align:right;white-space:nowrap}
 tr.q td:first-child{box-shadow:inset 3px 0 0 var(--green-accent)}
 tr.off td{opacity:.5;text-decoration:line-through}
+td.paid{white-space:nowrap}td.paid label{cursor:pointer;display:inline-flex;gap:6px;align-items:center}td.paid input{width:18px;height:18px;margin:0;accent-color:var(--accent)}
 .mt{display:inline-block;min-width:26px;padding:2px 7px;border-radius:8px;border:1px solid var(--line);font-weight:800;text-align:center;color:var(--ink-soft);line-height:1.3}
 .mt-A{background:#a8432b;border-color:#a8432b;color:#fff}.mt-B{background:#2a6b4e;border-color:#2a6b4e;color:#fff}.mt-C{background:#8a6410;border-color:#8a6410;color:#fff}.mt-D{background:#35628f;border-color:#35628f;color:#fff}
 tr.pick{cursor:pointer}tr.pick:hover td{background:var(--sunk)}
@@ -1072,6 +1073,7 @@ function membersOf(e) {
   const split = x => { const p = x.trim().split(/\s+/); return p.length > 1 ? { first: p.slice(0, -1).join(' '), last: p[p.length - 1], club: e.club || '' } : { first: '', last: p[0] || '', club: e.club || '' }; };
   return (e.players ? e.players.split(',') : [e.name || '']).map(split);
 }
+function paidText(T) { const n = T.entries.filter(e => e.paid).length, a = T.entries.length; return n === a ? `Startgeld: alle ${a} haben bezahlt.` : `Startgeld bezahlt: ${n} von ${a} – offen: ${a - n}.`; }
 function vTeilnehmer(T) {
   const ql = T.system === 'quali', late = ql && T.started && qLateSlot(T);
   const mel = isMelee(T), canAdd = !T.started || mel || !!late, e = UI.editId ? entry(T, UI.editId) : null, k = teamSize(T), mem = e ? membersOf(e) : [];
@@ -1085,11 +1087,12 @@ function vTeilnehmer(T) {
     ${Array.from({ length: k }, (_, i) => row(i)).join('')}
     <div class="row" style="margin-top:12px"><button class="btn primary" data-act="entry-save">${e ? 'Speichern' : 'Hinzufügen'}</button>${e ? '<button class="btn" data-act="entry-cancel">Abbrechen</button>' : ''}</div></section>` : '';
   const rows = T.entries.slice().sort((a, b) => a.nr - b.nr).map(x => `<tr class="${x.active === false ? 'off' : ''}"><td class="n">${x.nr}</td><td><strong>${esc(x.name)}</strong></td><td>${esc(x.club)}</td>
+    <td class="paid"><label title="Startgeld bezahlt"><input type="checkbox" class="paid-cb" data-id="${x.id}" ${x.paid ? 'checked' : ''} aria-label="Startgeld bezahlt: ${esc(x.name)}"> bezahlt</label></td>
     <td class="n"><span class="row" style="justify-content:flex-end;flex-wrap:nowrap">${ql && !T.started ? `<button class="btn sm" data-act="entry-up" data-id="${x.id}" title="Setzplatz nach oben" aria-label="Setzplatz nach oben">▲</button><button class="btn sm" data-act="entry-down" data-id="${x.id}" title="Setzplatz nach unten" aria-label="Setzplatz nach unten">▼</button>` : ''}<button class="btn sm" data-act="entry-edit" data-id="${x.id}">Bearbeiten</button>${canToggle ? `<button class="btn sm" data-act="entry-toggle" data-id="${x.id}">${x.active === false ? 'Wieder anmelden' : 'Abmelden'}</button>` : ''}${!T.started ? `<button class="btn sm danger" data-act="entry-del" data-id="${x.id}">Löschen</button>` : ''}</span></td></tr>`).join('');
   const one = k === 1, imp = importHead(T).join(' | ');
   return `${form}
   <section class="card"><div class="row" style="justify-content:space-between;margin-bottom:12px"><h2 style="margin:0">Meldeliste – ${T.entries.length} ${who(T, true)}</h2><span class="row">${T.entries.length ? '<button class="btn sm" data-act="print" data-doc="meldeliste" title="Meldeliste drucken">Drucken</button><button class="btn sm" data-act="jpg" data-doc="meldeliste" title="Meldeliste als Bilddatei herunterladen">Als Bild (JPEG)</button><button class="btn sm" data-act="pdf" data-doc="meldeliste" title="Meldeliste als PDF-Datei (A4 quer) herunterladen">Als PDF</button>' : ''}${!T.started && T.entries.length ? `<button class="btn sm danger" data-act="entry-clear">Alle ${who(T, true)} löschen</button>` : ''}</span></div>
-    ${T.entries.length ? `<div class="tblwrap"><table><thead><tr><th class="n">${ql ? 'Setzpl.' : 'Nr.'}</th><th>${one ? 'Name' : 'Team'}</th><th>Verein</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : `<div class="empty">Noch keine ${who(T, true)} gemeldet.</div>`}
+    ${T.entries.length ? `<div class="tblwrap"><table><thead><tr><th class="n">${ql ? 'Setzpl.' : 'Nr.'}</th><th>${one ? 'Name' : 'Team'}</th><th>Verein</th><th>Startgeld</th><th></th></tr></thead><tbody>${rows}</tbody></table></div><p class="muted" id="paid-count" style="margin:8px 0 0">${paidText(T)}</p>` : `<div class="empty">Noch keine ${who(T, true)} gemeldet.</div>`}
     ${mel && activeIds(T).length >= 4 ? `<p class="note calc">${meleeHint(activeIds(T).length)}</p>` : ''}
     ${canToggle ? `<p class="note">${ql ? 'Ein abgemeldetes Team verliert sein offenes Spiel und alle weiteren Spiele kampflos 13:0. Der Gegner kommt weiter.' : 'Abgemeldete werden ab der nächsten Auslosung nicht mehr eingeteilt.'}</p>` : ''}${ql && !T.started && T.entries.length ? `<p class="note">Setzplatz = Reihenfolge der Meldeliste. Bitte die Setzliste des Verbands 1:1 in dieser Reihenfolge eintragen oder importieren, mit ▲ ▼ lässt sich ein Team verschieben. Die ersten ${qPlan(activeIds(T).length, T.opts.places).F} werden als Pouleköpfe gesetzt, der Rest wird zugelost.</p>` : ''}${!ql && !mel && !T.started && T.entries.length ? '<p class="note">Die Startnummer entspricht der Reihenfolge der Einschreibung und wird nicht ausgelost. Im Schweizer System entscheidet sie nur bei völligem Gleichstand in der Rangfolge.</p>' : ''}
   </section>
@@ -1881,6 +1884,7 @@ document.addEventListener('click', e => { const el = e.target.closest('[data-act
 document.addEventListener('change', e => {
   const el = e.target, T = cur();
   if (el.id === 'tsel') { DB.current = el.value; UI.undo = []; UI.editId = null; selDefault(cur()); save(); render(); return; }
+  if (el.classList.contains('paid-cb')) { const x = entry(T, el.dataset.id); if (x) { if (el.checked) x.paid = true; else delete x.paid; save(); const c = $('#paid-count'); if (c) c.textContent = paidText(T); } return; }
   if (el.classList.contains('sc')) { const row = el.closest('.match'); saveScore(row, el === row.querySelectorAll('input.sc')[1]); return; }
   if (el.dataset.sys) { if (el.dataset.sys === 'melee' && T.entries.some(e => membersOf(e).length > 1)) { toast('Supermêlée ist nicht wählbar, solange 2er- oder 3er-Teams gemeldet sind.'); render(); return; } T.system = el.dataset.sys; if (T.system === 'melee') T.formation = 'tete'; save(); render(); return; }
   if (el.dataset.f === 'formation' && isMelee(T)) { T.formation = 'tete'; render(); return; }
